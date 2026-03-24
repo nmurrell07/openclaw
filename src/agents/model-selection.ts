@@ -446,8 +446,63 @@ export function buildAllowedModelSet(params: {
 
   const allowedKeys = new Set<string>();
   const syntheticCatalogEntries = new Map<string, ModelCatalogEntry>();
+  
+  // Build a map of model names to their providers from the catalog for quick lookup
+  const modelToProviderMap = new Map<string, string>();
+  for (const entry of params.catalog) {
+    const lowerId = entry.id.toLowerCase();
+    const lowerName = entry.name?.toLowerCase() ?? "";
+    // Map both id and name to provider
+    if (!modelToProviderMap.has(lowerId)) {
+      modelToProviderMap.set(lowerId, entry.provider);
+    }
+    if (lowerName && !modelToProviderMap.has(lowerName)) {
+      modelToProviderMap.set(lowerName, entry.provider);
+    }
+  }
+  
   for (const raw of rawAllowlist) {
-    const parsed = parseModelRef(String(raw), params.defaultProvider);
+    const rawStr = String(raw);
+    
+    // If the model already has a provider prefix, parse normally
+    if (rawStr.includes("/")) {
+      const parsed = parseModelRef(rawStr, params.defaultProvider);
+      if (!parsed) {
+        continue;
+      }
+      const key = modelKey(parsed.provider, parsed.model);
+      allowedKeys.add(key);
+
+      if (!catalogKeys.has(key) && !syntheticCatalogEntries.has(key)) {
+        syntheticCatalogEntries.set(key, {
+          id: parsed.model,
+          name: parsed.model,
+          provider: parsed.provider,
+        });
+      }
+      continue;
+    }
+    
+    // Try to detect the provider from the catalog based on model name
+    const lowerRaw = rawStr.toLowerCase();
+    let detectedProvider: string | undefined;
+    
+    // First try exact match
+    if (modelToProviderMap.has(lowerRaw)) {
+      detectedProvider = modelToProviderMap.get(lowerRaw);
+    } else {
+      // Try prefix matching for partial names like "Minimax2.7" -> "minimax/MiniMax-M2.7"
+      for (const [catalogModel, provider] of modelToProviderMap) {
+        if (lowerRaw.startsWith(catalogModel) || catalogModel.startsWith(lowerRaw)) {
+          detectedProvider = provider;
+          break;
+        }
+      }
+    }
+    
+    // Use detected provider or fall back to default
+    const effectiveProvider = detectedProvider ?? params.defaultProvider;
+    const parsed = parseModelRef(rawStr, effectiveProvider);
     if (!parsed) {
       continue;
     }
